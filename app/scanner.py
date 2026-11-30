@@ -6,10 +6,13 @@
 
 import ipaddress
 import platform
+import re
 import socket
 import subprocess
 import threading
-from typing import List, Dict, Optional, Set
+import urllib.request
+import urllib.error
+from typing import List, Dict, Optional, Set, Tuple
 from datetime import datetime
 
 
@@ -118,13 +121,131 @@ class NetworkScanner:
                 timeout=2,
             )
             output = result.stdout
-            import re
             match = re.search(r"lladdr\s+([0-9a-fA-F:]{17})", output)
             if match:
                 return match.group(1).upper()
         except (subprocess.TimeoutExpired, OSError, Exception):
             pass
         return None
+
+    def _grab_banner(self, ip: str, port: int, timeout: float = 1.0) -> Optional[str]:
+        """Пытается получить баннер сервиса по открытому порту."""
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.settimeout(timeout)
+                sock.connect((ip, port))
+                sock.settimeout(timeout)
+                data = sock.recv(1024)
+                if data:
+                    return data.decode("utf-8", errors="ignore").strip()
+        except (socket.timeout, OSError, Exception):
+            pass
+        return None
+
+    def _get_http_info(self, ip: str, port: int) -> Optional[Dict[str, str]]:
+        """Получает HTTP заголовки и title страницы для веб-сервера."""
+        try:
+            url = f"http://{ip}:{port}"
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": "IP-Scanner/1.0", "Accept": "*/*"},
+            )
+            with urllib.request.urlopen(req, timeout=2) as resp:
+                server = resp.headers.get("Server", "")
+                content = resp.read(2048).decode("utf-8", errors="ignore")
+                title = None
+                match = re.search(
+                    r"<title[^>]*>(.*?)</title>", content, re.IGNORECASE | re.DOTALL
+                )
+                if match:
+                    title = match.group(1).strip()
+                return {"title": title or "—", "server": server or "—"}
+        except (urllib.error.URLError, urllib.error.HTTPError, OSError, Exception):
+            pass
+        return None
+
+    def _identify_vendor_model(
+        self, banner: Optional[str], http_info: Optional[Dict]
+    ) -> Tuple[str, str]:
+        """Определяет вендора и модель устройства по баннеру и HTTP инфо."""
+        vendor = "—"
+        model = "—"
+
+        text_parts = []
+        if banner:
+            text_parts.append(banner)
+        if http_info:
+            text_parts.append(http_info.get("title", ""))
+            text_parts.append(http_info.get("server", ""))
+
+        combined = " ".join(text_parts).lower()
+
+        if "mikrotik" in combined or "routeros" in combined:
+            vendor = "MikroTik"
+            model = "RouterOS" if "routeros" in combined else "Router"
+            return vendor, model
+
+        if "ubiquiti" in combined or "airos" in combined:
+            vendor = "Ubiquiti"
+            model = "AirOS"
+            return vendor, model
+
+        if "cisco" in combined:
+            vendor = "Cisco"
+            model = "Network Device"
+            return vendor, model
+
+        if "hp" in combined or "hewlett" in combined:
+            vendor = "HP"
+            model = "Network Device"
+            return vendor, model
+
+        if "dell" in combined:
+            vendor = "Dell"
+            model = "Network Device"
+            return vendor, model
+
+        if "synology" in combined:
+            vendor = "Synology"
+            model = "NAS"
+            return vendor, model
+
+        if "qnap" in combined:
+            vendor = "QNAP"
+            model = "NAS"
+            return vendor, model
+
+        if "raspberry" in combined or "rpi" in combined:
+            vendor = "Raspberry Pi"
+            model = "Single Board Computer"
+            return vendor, model
+
+        if "esp" in combined or "arduino" in combined:
+            vendor = "Espressif/Arduino"
+            model = "IoT Device"
+            return vendor, model
+
+        if "epson" in combined:
+            vendor = "Epson"
+            model = "Printer"
+            return vendor, model
+
+        if "canon" in combined:
+            vendor = "Canon"
+            model = "Printer"
+            return vendor, model
+
+        if http_info and http_info.get("server") and http_info.get("server") != "—":
+            srv = http_info["server"]
+            vendor = srv.split("/")[0] if "/" in srv else srv
+            model = "Web Server"
+
+        if banner and len(banner) > 0:
+            first_line = banner.split("\n")[0][:60]
+            vendor = "Unknown"
+            model = first_line
+
+        return vendor, model
 
     @staticmethod
     def _infer_device_type(open_ports: List[int]) -> str:
@@ -153,6 +274,73 @@ class NetworkScanner:
         if types:
             return ", ".join(types)
         return f"Порты: {', '.join(str(p) for p in open_ports)}"
+
+    def _ping_host(self, ip: str) -> Optional[Dict]:
+        """Проверяет один хост через ping и собирает доп. информацию."""
+        try:
+            cmd = self._get_ping_command() + [ip]
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=self.timeout + 1,
+            )
+            if result.returncode == 0:
+                response_time = self._parse_ping_time(result.stdout)
+
+                # Собираем дополнительную информацию
+                hostname = self._get_hostname(ip)
+                open_ports = self._get_open_ports(ip)
+                mac = self._get_mac_address(ip)
+
+                # Собираем баннеры для открытых портов
+                banners: Dict[int, str] = {}
+                http_info: Optional[Dict[str, str]] = None
+
+                for port in open_ports:
+                    banner = self._grab_banner(ip, port)
+                    if banner:
+                        banners[port] = banner
+                    # HTTP инфо для веб-портов
+                    if port in (80, 443, 8080, 8443, 8008, 8009, 5000):
+                        info = self._get_http_info(ip, port)
+                        if info:
+                            http_info = info
+                            break  # берём первый успешный HTTP ответ
+
+                # Определяем вендора и модель
+                primary_banner = None
+                if http_info:
+                    primary_banner = http_info.get("title", "") or http_info.get("server", "")
+                elif banners:
+                    first_port = sorted(banners.keys())[0]
+                    primary_banner = banners[first_port]
+
+                vendor, model = self._identify_vendor_model(primary_banner, http_info)
+
+                # Улучшаем тип устройства с учётом вендора
+                device_type = self._infer_device_type(open_ports)
+                if vendor != "—" and device_type == "Неизвестно":
+                    device_type = f"{vendor} {model}"
+
+                return {
+                    "ip": ip,
+                    "hostname": hostname or "—",
+                    "status": "online",
+                    "response_time_ms": response_time,
+                    "open_ports": open_ports,
+                    "device_type": device_type,
+                    "vendor": vendor,
+                    "model": model,
+                    "mac_address": mac or "—",
+                    "banner": primary_banner or "—",
+                    "http_title": http_info.get("title", "—") if http_info else "—",
+                    "http_server": http_info.get("server", "—") if http_info else "—",
+                    "scanned_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                }
+        except (subprocess.TimeoutExpired, OSError, Exception):
+            pass
+        return None
 
     def _scan_range(self, ips: List[str]) -> None:
         """Внутренний метод: сканирует список IP в пуле потоков."""
@@ -234,9 +422,21 @@ class NetworkScanner:
         }
 
     def get_results(self) -> List[Dict]:
-        """Возвращает текущие результаты сканирования."""
+        """Возвращает все текущие результаты сканирования."""
         with self._lock:
             return list(self._results)
+
+    def get_results_since(self, count: int) -> List[Dict]:
+        """Возвращает результаты, добавленные после указанного количества."""
+        with self._lock:
+            if count >= len(self._results):
+                return []
+            return list(self._results[count:])
+
+    def get_results_count(self) -> int:
+        """Возвращает текущее количество результатов."""
+        with self._lock:
+            return len(self._results)
 
     def is_scanning(self) -> bool:
         """Возвращает True, если сканирование сейчас выполняется."""

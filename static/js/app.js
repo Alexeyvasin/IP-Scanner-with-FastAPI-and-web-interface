@@ -16,6 +16,7 @@ const elements = {
 };
 
 let scanInterval = null;
+let lastCount = 0; // Сколько устройств уже отображено в таблице
 
 /**
  * Обновляет статус в интерфейсе
@@ -34,6 +35,9 @@ async function startScan() {
         alert('Введите сеть или диапазон IP-адресов');
         return;
     }
+
+    // Сбрасываем счётчик отображенных устройств
+    lastCount = 0;
 
     try {
         const response = await fetch(`${API_BASE}/scan?network=${encodeURIComponent(network)}`);
@@ -77,6 +81,7 @@ async function stopScan() {
 function clearResults() {
     elements.tableBody.innerHTML = '';
     elements.count.textContent = '0';
+    lastCount = 0;
     updateStatus('Результаты очищены', 'ready');
 }
 
@@ -90,22 +95,34 @@ function setScanUI(scanning) {
 }
 
 /**
- * Опрашивает сервер за результатами
+ * Опрашивает сервер за новыми результатами (инкрементально)
  */
 async function fetchResults() {
     try {
-        const response = await fetch(`${API_BASE}/results`);
+        const response = await fetch(`${API_BASE}/results?since=${lastCount}`);
         const data = await response.json();
 
-        const devices = data.devices || [];
-        elements.count.textContent = devices.length;
+        const newDevices = data.devices || [];
+        const totalCount = data.count || 0;
 
-        renderTable(devices);
+        elements.count.textContent = totalCount;
 
+        // Добавляем только новые устройства в таблицу
+        if (newDevices.length > 0) {
+            appendDevices(newDevices);
+            lastCount = totalCount;
+        }
+
+        // Если сканирование завершено и мы всё получили
         if (!data.scanning && scanInterval) {
-            stopPolling();
-            updateStatus(`Сканирование завершено. Найдено устройств: ${devices.length}`, 'ready');
-            setScanUI(false);
+            if (lastCount >= totalCount) {
+                stopPolling();
+                updateStatus(
+                    `Сканирование завершено. Найдено устройств: ${totalCount}`,
+                    'ready'
+                );
+                setScanUI(false);
+            }
         }
     } catch (err) {
         console.error('Ошибка получения результатов:', err);
@@ -113,23 +130,21 @@ async function fetchResults() {
 }
 
 /**
- * Рендерит таблицу устройств
+ * Добавляет новые устройства в таблицу (без перерисовки существующих)
  */
-function renderTable(devices) {
+function appendDevices(devices) {
     const tbody = elements.tableBody;
-    tbody.innerHTML = '';
 
-    if (devices.length === 0) {
-        tbody.innerHTML = `
-            <tr>
-                <td colspan="8" class="empty-state">Устройства не найдены или сканирование выполняется...</td>
-            </tr>
-        `;
-        return;
+    // Убираем строку "пусто" если она есть
+    const emptyRow = tbody.querySelector('.empty-state');
+    if (emptyRow) {
+        emptyRow.remove();
     }
 
     devices.forEach(device => {
         const tr = document.createElement('tr');
+        tr.dataset.ip = device.ip;
+
         const responseTime = device.response_time_ms
             ? `${device.response_time_ms} мс`
             : '—';
@@ -152,9 +167,14 @@ function renderTable(devices) {
         tr.innerHTML = `
             <td>${ipCell}</td>
             <td><code>${escapeHtml(device.hostname)}</code></td>
+            <td><span class="vendor">${escapeHtml(device.vendor)}</span></td>
+            <td><span class="model">${escapeHtml(device.model)}</span></td>
             <td><code>${escapeHtml(device.mac_address)}</code></td>
             <td><span class="device-type">${escapeHtml(device.device_type)}</span></td>
             <td><span class="open-ports">${escapeHtml(openPorts)}</span></td>
+            <td><span class="http-title">${escapeHtml(device.http_title)}</span></td>
+            <td><span class="http-server">${escapeHtml(device.http_server)}</span></td>
+            <td><span class="banner">${escapeHtml(device.banner)}</span></td>
             <td><span class="status-online">● Online</span></td>
             <td><span class="response-time">${responseTime}</span></td>
             <td>${escapeHtml(device.scanned_at)}</td>
@@ -177,7 +197,7 @@ function escapeHtml(text) {
  */
 function startPolling() {
     stopPolling();
-    scanInterval = setInterval(fetchResults, 2000);
+    scanInterval = setInterval(fetchResults, 1000);
     fetchResults(); // сразу первый запрос
 }
 

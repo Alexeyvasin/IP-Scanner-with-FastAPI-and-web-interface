@@ -45,12 +45,20 @@ async def api_scan(network: str):
 
 
 @app.get("/api/results")
-async def api_results():
-    """Получение результатов сканирования."""
-    results = scanner.get_results()
+async def api_results(since: int = 0):
+    """Получение результатов сканирования.
+
+    Query parameter:
+        since: Вернуть только результаты, добавленные после этого количества
+               (для инкрементальных обновлений в браузере)
+    """
+    if since > 0:
+        results = scanner.get_results_since(since)
+    else:
+        results = scanner.get_results()
     return JSONResponse(content={
         "devices": results,
-        "count": len(results),
+        "count": scanner.get_results_count(),
         "scanning": scanner.is_scanning(),
     })
 

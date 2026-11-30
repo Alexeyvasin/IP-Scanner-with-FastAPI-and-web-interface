@@ -263,6 +263,70 @@ table tr:hover {
     display: inline-block;
 }
 
+/* Вендор */
+.vendor {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: #764ba2;
+    background: #f3e5f5;
+    padding: 2px 6px;
+    border-radius: 3px;
+    display: inline-block;
+}
+
+/* Модель */
+.model {
+    font-size: 0.85rem;
+    color: #6c757d;
+    background: #e3f2fd;
+    padding: 2px 6px;
+    border-radius: 3px;
+    display: inline-block;
+}
+
+/* HTTP Title */
+.http-title {
+    font-size: 0.8rem;
+    color: #28a745;
+    background: #d4edda;
+    padding: 2px 6px;
+    border-radius: 3px;
+    display: inline-block;
+    max-width: 120px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* HTTP Server */
+.http-server {
+    font-size: 0.8rem;
+    color: #17a2b8;
+    background: #d1ecf1;
+    padding: 2px 6px;
+    border-radius: 3px;
+    display: inline-block;
+    max-width: 100px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Баннер */
+.banner {
+    font-size: 0.75rem;
+    color: #666;
+    background: #f8f9fa;
+    padding: 2px 6px;
+    border-radius: 3px;
+    display: inline-block;
+    max-width: 150px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-family: 'Courier New', monospace;
+}
+
 .empty-state {
     text-align: center;
     padding: 40px;
