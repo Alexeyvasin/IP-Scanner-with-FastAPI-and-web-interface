@@ -81,4 +81,53 @@ async def api_stop():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    import threading
+    import time
+    import webbrowser
+    import urllib.request
+    import sys
+
+    def wait_for_server(host: str, port: int, timeout: float = 30.0) -> bool:
+        """Ждёт, пока сервер станет доступен по HTTP."""
+        url = f"http://{host}:{port}/"
+        start = time.time()
+        while time.time() - start < timeout:
+            try:
+                urllib.request.urlopen(url, timeout=1)
+                return True
+            except Exception:
+                time.sleep(0.5)
+        return False
+
+    def open_browser(url: str) -> None:
+        """Открывает URL в браузере по умолчанию (кросс-платформенно)."""
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
+
+    def run_server() -> None:
+        """Запускает uvicorn в отдельном потоке."""
+        uvicorn.run(app, host="0.0.0.0", port=8000)
+
+    # Запускаем uvicorn в фоновом потоке
+    server_thread = threading.Thread(target=run_server, daemon=True)
+    server_thread.start()
+
+    # Ждём готовности сервера
+    if wait_for_server("127.0.0.1", 8000):
+        print("\n" + "=" * 50)
+        print(" IP Scanner запущен!")
+        print(" Откройте в браузере: http://localhost:8000/")
+        print("=" * 50 + "\n")
+        open_browser("http://localhost:8000/")
+    else:
+        print("\nНе удалось запустить сервер. Проверьте порт 8000.\n")
+
+    # Держим основной поток vivos, пока работает сервер
+    try:
+        while server_thread.is_alive():
+            server_thread.join(timeout=1)
+    except KeyboardInterrupt:
+        print("\n🛑 Остановка сервера...")
+        sys.exit(0)
