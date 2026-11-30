@@ -16,6 +16,24 @@ from typing import List, Dict, Optional, Set, Tuple
 from datetime import datetime
 
 
+# OUI (первые 3 октета MAC) -> вендор для известных производителей
+MAC_VENDORS: Dict[str, str] = {
+    "D4:01:C3": "MikroTik",
+    "B8:27:EB": "Raspberry Pi",
+    "DC:A6:32": "Raspberry Pi",
+    "E4:5F:01": "Espressif",
+    "9C:9D:0E": "Espressif",
+    "00:14:22": "Ubiquiti",
+    "24:EC:99": "Ubiquiti",
+    "F8:1A:B2": "Ubiquiti",
+    "00:0C:42": "Cisco",
+    "00:1B:21": "Cisco",
+    "00:50:56": "VMware",
+    "08:00:27": "VirtualBox",
+    "52:54:00": "QEMU/KVM",
+}
+
+
 class NetworkScanner:
     """Класс для сканирования сетевых устройств по IP."""
 
@@ -54,12 +72,28 @@ class NetworkScanner:
         return None
 
     def _get_hostname(self, ip: str) -> Optional[str]:
-        """Пытается разрешить имя хоста по IP (reverse DNS)."""
+        """Пытается получить имя хоста несколькими способами."""
+        # Способ 1: reverse DNS
         try:
             hostname, _, _ = socket.gethostbyaddr(ip)
-            return hostname
+            if hostname and hostname != ip:
+                return hostname
         except (socket.herror, socket.gaierror, OSError, Exception):
-            return None
+            pass
+
+        # Способ 2: через /etc/hosts
+        try:
+            with open("/etc/hosts", "r") as f:
+                for line in f:
+                    if ip in line and not line.startswith("#"):
+                        parts = line.split()
+                        for part in parts:
+                            if part != ip and "." in part:
+                                return part
+        except Exception:
+            pass
+
+        return None
 
     def _check_port(self, ip: str, port: int, timeout: float = 0.5) -> bool:
         """Проверяет, открыт ли TCP-порт на хосте."""
@@ -94,9 +128,25 @@ class NetworkScanner:
                 return match.group(1).upper()
         except (subprocess.TimeoutExpired, OSError, Exception):
             pass
+
+        # Fallback: через arp -n
+        try:
+            result = subprocess.run(
+                ["arp", "-n", ip],
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            output = result.stdout
+            match = re.search(r"([0-9a-fA-F]{2}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2})", output)
+            if match:
+                return match.group(1).upper()
+        except (subprocess.TimeoutExpired, OSError, Exception):
+            pass
+
         return None
 
-    def _grab_banner(self, ip: str, port: int, timeout: float = 1.5) -> Optional[str]:
+    def _grab_banner(self, ip: str, port: int, timeout: float = 2.0) -> Optional[str]:
         """Пытается получить баннер сервиса по открытому порту."""
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -104,13 +154,18 @@ class NetworkScanner:
                 sock.connect((ip, port))
                 sock.settimeout(timeout)
 
-                # Отправляем запрос в зависимости от порта, чтобы спровоцировать ответ
+                # Отправляем запрос в зависимости от порта
                 probe = b""
-                if port in (80, 8080, 8008, 8009, 5000):
-                    probe = b"GET / HTTP/1.0\r\nHost: " + ip.encode() + b"\r\n\r\n"
+                if port in (80, 8080, 8008, 8009, 5000, 8000, 8888):
+                    probe = b"GET / HTTP/1.1\r\nHost: " + ip.encode() + b"\r\nConnection: close\r\n\r\n"
                 elif port in (443, 8443):
-                    probe = b"GET / HTTP/1.0\r\nHost: " + ip.encode() + b"\r\n\r\n"
+                    probe = b"GET / HTTP/1.1\r\nHost: " + ip.encode() + b"\r\nConnection: close\r\n\r\n"
                 elif port == 21:
+                    probe = b"\r\n"
+                elif port == 22:
+                    # SSH обычно сам отправляет баннер при подключении
+                    pass
+                elif port == 23:
                     probe = b"\r\n"
                 elif port == 25:
                     probe = b"EHLO scanner\r\n"
@@ -118,11 +173,13 @@ class NetworkScanner:
                     probe = b"\r\n"
                 elif port == 139 or port == 445:
                     probe = b"\r\n"
+                elif port == 3389:
+                    probe = b"\r\n"
 
                 if probe:
                     sock.sendall(probe)
 
-                data = sock.recv(2048)
+                data = sock.recv(4096)
                 if data:
                     return data.decode("utf-8", errors="ignore").strip()
         except (socket.timeout, OSError, Exception):
@@ -135,11 +192,15 @@ class NetworkScanner:
             url = f"http://{ip}:{port}"
             req = urllib.request.Request(
                 url,
-                headers={"User-Agent": "IP-Scanner/1.0", "Accept": "*/*"},
+                headers={
+                    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) IP-Scanner/1.0",
+                    "Accept": "*/*",
+                    "Connection": "close",
+                },
             )
-            with urllib.request.urlopen(req, timeout=2) as resp:
+            with urllib.request.urlopen(req, timeout=3) as resp:
                 server = resp.headers.get("Server", "")
-                content = resp.read(2048).decode("utf-8", errors="ignore")
+                content = resp.read(4096).decode("utf-8", errors="ignore")
                 title = None
                 match = re.search(
                     r"<title[^>]*>(.*?)</title>", content, re.IGNORECASE | re.DOTALL
@@ -152,11 +213,17 @@ class NetworkScanner:
         return None
 
     def _identify_vendor_model(
-        self, banner: Optional[str], http_info: Optional[Dict]
+        self, banner: Optional[str], http_info: Optional[Dict], mac: Optional[str]
     ) -> Tuple[str, str]:
         """Определяет вендора и модель устройства по баннеру и HTTP инфо."""
         vendor = "—"
         model = "—"
+
+        # Сначала пробуем MAC OUI
+        mac_vendor, mac_model = self._get_vendor_from_mac(mac)
+        if mac_vendor != "—":
+            vendor = mac_vendor
+            model = mac_model
 
         text_parts = []
         if banner:
@@ -234,6 +301,17 @@ class NetworkScanner:
 
         return vendor, model
 
+    def _get_vendor_from_mac(self, mac: Optional[str]) -> Tuple[str, str]:
+        """Определяет вендора по MAC-адресу (OUI)."""
+        if not mac or mac == "—":
+            return "—", "—"
+
+        oui = ":".join(mac.split(":")[:3]).upper()
+        vendor = MAC_VENDORS.get(oui, "—")
+        if vendor != "—":
+            return vendor, "Network Device"
+        return "—", "—"
+
     @staticmethod
     def _infer_device_type(open_ports: List[int]) -> str:
         """Определяет тип устройства по открытым портам."""
@@ -303,7 +381,7 @@ class NetworkScanner:
                     first_port = sorted(banners.keys())[0]
                     primary_banner = banners[first_port]
 
-                vendor, model = self._identify_vendor_model(primary_banner, http_info)
+                vendor, model = self._identify_vendor_model(primary_banner, http_info, mac)
 
                 # Улучшаем тип устройства с учётом вендора
                 device_type = self._infer_device_type(open_ports)
