@@ -194,13 +194,17 @@ table {
     overflow: hidden;
     box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
     table-layout: fixed;
+    min-width: 1300px;
 }
 
 table th,
 table td {
-    padding: 15px;
+    padding: 10px 6px;
     text-align: left;
     border-bottom: 1px solid #e9ecef;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 table th {
@@ -208,9 +212,25 @@ table th {
     color: white;
     font-weight: 600;
     text-transform: uppercase;
-    font-size: 0.85rem;
-    letter-spacing: 0.5px;
+    font-size: 0.7rem;
+    letter-spacing: 0.3px;
+    white-space: nowrap;
 }
+
+/* Ширины колонок (сумма ~1300px) */
+table th:nth-child(1), table td:nth-child(1) { width: 110px; }  /* IP-адрес */
+table th:nth-child(2), table td:nth-child(2) { width: 130px; }  /* Имя хоста */
+table th:nth-child(3), table td:nth-child(3) { width: 90px; }   /* Вендор */
+table th:nth-child(4), table td:nth-child(4) { width: 100px; }  /* Модель */
+table th:nth-child(5), table td:nth-child(5) { width: 110px; }  /* MAC-адрес */
+table th:nth-child(6), table td:nth-child(6) { width: 120px; }  /* Тип устройства */
+table th:nth-child(7), table td:nth-child(7) { width: 90px; }   /* Открытые порты */
+table th:nth-child(8), table td:nth-child(8) { width: 80px; }   /* HTTP Title */
+table th:nth-child(9), table td:nth-child(9) { width: 80px; }   /* HTTP Server */
+table th:nth-child(10), table td:nth-child(10) { width: 140px; } /* Баннер */
+table th:nth-child(11), table td:nth-child(11) { width: 60px; } /* Статус */
+table th:nth-child(12), table td:nth-child(12) { width: 70px; } /* Время отклика */
+table th:nth-child(13), table td:nth-child(13) { width: 130px; }/* Время сканирования */
 
 table tr:last-child td {
     border-bottom: none;

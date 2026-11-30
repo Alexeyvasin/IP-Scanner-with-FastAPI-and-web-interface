@@ -40,38 +40,6 @@ class NetworkScanner:
             # Linux / Astra Linux
             return ["ping", "-c", "1", "-W", "1"]
 
-    def _ping_host(self, ip: str) -> Optional[Dict]:
-        """Проверяет один хост через ping и собирает доп. информацию."""
-        try:
-            cmd = self._get_ping_command() + [ip]
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=self.timeout + 1,
-            )
-            if result.returncode == 0:
-                response_time = self._parse_ping_time(result.stdout)
-
-                # Собираем дополнительную информацию
-                hostname = self._get_hostname(ip)
-                open_ports = self._get_open_ports(ip)
-                mac = self._get_mac_address(ip)
-
-                return {
-                    "ip": ip,
-                    "hostname": hostname or "—",
-                    "status": "online",
-                    "response_time_ms": response_time,
-                    "open_ports": open_ports,
-                    "device_type": self._infer_device_type(open_ports),
-                    "mac_address": mac or "—",
-                    "scanned_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                }
-        except (subprocess.TimeoutExpired, OSError, Exception):
-            pass
-        return None
-
     @staticmethod
     def _parse_ping_time(output: str) -> Optional[float]:
         """Извлекает время отклика (мс) из вывода ping."""
