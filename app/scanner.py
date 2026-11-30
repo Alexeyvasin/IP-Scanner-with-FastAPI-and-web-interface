@@ -128,14 +128,33 @@ class NetworkScanner:
             pass
         return None
 
-    def _grab_banner(self, ip: str, port: int, timeout: float = 1.0) -> Optional[str]:
+    def _grab_banner(self, ip: str, port: int, timeout: float = 1.5) -> Optional[str]:
         """Пытается получить баннер сервиса по открытому порту."""
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
                 sock.settimeout(timeout)
                 sock.connect((ip, port))
                 sock.settimeout(timeout)
-                data = sock.recv(1024)
+
+                # Отправляем запрос в зависимости от порта, чтобы спровоцировать ответ
+                probe = b""
+                if port in (80, 8080, 8008, 8009, 5000):
+                    probe = b"GET / HTTP/1.0\r\nHost: " + ip.encode() + b"\r\n\r\n"
+                elif port in (443, 8443):
+                    probe = b"GET / HTTP/1.0\r\nHost: " + ip.encode() + b"\r\n\r\n"
+                elif port == 21:
+                    probe = b"\r\n"
+                elif port == 25:
+                    probe = b"EHLO scanner\r\n"
+                elif port == 110:
+                    probe = b"\r\n"
+                elif port == 139 or port == 445:
+                    probe = b"\r\n"
+
+                if probe:
+                    sock.sendall(probe)
+
+                data = sock.recv(2048)
                 if data:
                     return data.decode("utf-8", errors="ignore").strip()
         except (socket.timeout, OSError, Exception):

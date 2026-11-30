@@ -153,6 +153,25 @@ header p {
 
 .results-panel {
     margin-top: 20px;
+    overflow-x: auto;
+}
+
+.results-panel::-webkit-scrollbar {
+    height: 8px;
+}
+
+.results-panel::-webkit-scrollbar-track {
+    background: #f1f1f1;
+    border-radius: 4px;
+}
+
+.results-panel::-webkit-scrollbar-thumb {
+    background: #c1c1c1;
+    border-radius: 4px;
+}
+
+.results-panel::-webkit-scrollbar-thumb:hover {
+    background: #a8a8a8;
 }
 
 .results-header {
@@ -174,6 +193,7 @@ table {
     border-radius: 8px;
     overflow: hidden;
     box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+    table-layout: fixed;
 }
 
 table th,
